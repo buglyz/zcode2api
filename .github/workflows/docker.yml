@@ -49,7 +49,7 @@ jobs:
           context: .
           platforms: ${{ matrix.platform }}
           build-args: VERSION=main-${{ github.sha }}
-          outputs: type=image,name=${{ steps.meta.outputs.name }},push-by-digest=true,name-canonical=true,push=true
+          outputs: type=image,name=${{ steps.meta.outputs.name }},push-by-digest=true,name-canonical=true,push=true,compression=zstd,compression-level=10,force-compression=true
           cache-from: type=gha,scope=${{ steps.meta.outputs.pair }}
           cache-to: type=gha,mode=max,scope=${{ steps.meta.outputs.pair }}
       - name: Export digest

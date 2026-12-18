@@ -19,7 +19,10 @@ FROM docker.io/metacubex/mihomo:v1.19.33@sha256:9211361a3ed85305383288d38c05e858
 FROM --platform=$BUILDPLATFORM node:22-bookworm-slim AS playwright-driver
 WORKDIR /playwright
 RUN npm install --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.58.2 \
-    && rm -rf /root/.npm
+    && rm -rf /root/.npm \
+       /playwright/node_modules/playwright-core/types \
+       /playwright/node_modules/playwright-core/lib/vite \
+       /playwright/node_modules/playwright-core/README.md
 
 FROM debian:bookworm-slim AS runtime-base
 ARG GRAMMAR_RUNTIME=0
@@ -35,7 +38,7 @@ RUN apt-get update \
            && apt-get purge -y --auto-remove python3-venv ;; \
          *) echo 'GRAMMAR_RUNTIME must be 0 or 1' >&2; exit 1 ;; \
        esac \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* /var/cache/apt/* /usr/share/doc/* /usr/share/man/* /usr/share/info/* /usr/share/locale/*
 COPY --from=build /out/zcode2api /usr/local/bin/zcode2api
 ENV ZCODE2API_DATA_DIR=/app/data \
     ZCODE2API_HOST=0.0.0.0 \
@@ -64,8 +67,10 @@ RUN apt-get update \
     && SHELL_BIN="$(find /app/ms-playwright -maxdepth 3 -type f \( -name 'chrome-headless-shell' -o -name 'headless_shell' \) | head -n 1)" \
     && test -n "$SHELL_BIN" \
     && echo "Playwright headless shell: $SHELL_BIN" \
+    && node -e "const pw = require('/app/node_modules/playwright-core'); if (!pw.chromium) process.exit(1);" \
     && if ldd "$SHELL_BIN" | grep -F 'not found'; then exit 1; fi \
-    && rm -rf /var/lib/apt/lists/* /usr/share/doc/* /usr/share/man/* /tmp/*
+    && find /app/ms-playwright -type d -name locales -exec find {} -type f -name '*.pak' ! -name 'en-US.pak' ! -name 'zh-CN.pak' -delete \; \
+    && rm -rf /var/lib/apt/lists/* /var/cache/apt/* /usr/share/doc/* /usr/share/man/* /usr/share/info/* /usr/share/locale/* /tmp/*
 
 FROM captcha-${CAPTCHA_RUNTIME} AS runtime-0
 
