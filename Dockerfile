@@ -1,4 +1,7 @@
 ARG PROXY_RUNTIME=1
+ARG CAPTCHA_RUNTIME=1
+ARG GRAMMAR_RUNTIME=0
+
 FROM --platform=$BUILDPLATFORM golang:1.26-bookworm AS build
 ARG VERSION=dev
 ARG TARGETOS=linux
@@ -13,20 +16,17 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldfl
 
 FROM docker.io/metacubex/mihomo:v1.19.33@sha256:9211361a3ed85305383288d38c05e85862d6d5a590c10007c37fc059cca82e9c AS mihomo-runtime
 
+FROM --platform=$BUILDPLATFORM node:22-bookworm-slim AS playwright-driver
+WORKDIR /playwright
+RUN npm install --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.58.2 \
+    && rm -rf /root/.npm
+
 FROM debian:bookworm-slim AS runtime-base
-ARG CAPTCHA_RUNTIME=1
 ARG GRAMMAR_RUNTIME=0
 WORKDIR /app
 COPY grammar_python/requirements.txt ./grammar_python/
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates tzdata \
-    && case "$CAPTCHA_RUNTIME" in \
-         0) ;; \
-         1) apt-get install -y --no-install-recommends nodejs npm chromium fonts-noto-cjk \
-           && npm --prefix /app install --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.58.2 \
-           && npm cache clean --force ;; \
-         *) echo 'CAPTCHA_RUNTIME must be 0 or 1' >&2; exit 1 ;; \
-       esac \
     && case "$GRAMMAR_RUNTIME" in \
          0) ;; \
          1) apt-get install -y --no-install-recommends python3 python3-venv \
@@ -47,9 +47,29 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=15s \
   CMD ["zcode2api", "--healthcheck", "auto"]
 CMD ["zcode2api", "--root", "/app"]
 
-FROM runtime-base AS runtime-0
+FROM runtime-base AS captcha-0
 
-FROM runtime-base AS runtime-1
+FROM runtime-base AS captcha-1
+ENV PLAYWRIGHT_BROWSERS_PATH=/app/ms-playwright
+COPY --from=playwright-driver /playwright/node_modules /app/node_modules
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+       nodejs \
+       libnspr4 libnss3 libdbus-1-3 libexpat1 libfontconfig1 libglib2.0-0 \
+       libatk1.0-0 libatk-bridge2.0-0 libatspi2.0-0 libcups2 libdrm2 libgbm1 \
+       libx11-6 libx11-xcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxrandr2 \
+       libxcb1 libxkbcommon0 libxshmfence1 libpango-1.0-0 libcairo2 libasound2 \
+       fonts-wqy-microhei \
+    && node /app/node_modules/playwright-core/cli.js install chromium --only-shell \
+    && SHELL_BIN="$(find /app/ms-playwright -maxdepth 3 -type f \( -name 'chrome-headless-shell' -o -name 'headless_shell' \) | head -n 1)" \
+    && test -n "$SHELL_BIN" \
+    && echo "Playwright headless shell: $SHELL_BIN" \
+    && if ldd "$SHELL_BIN" | grep -F 'not found'; then exit 1; fi \
+    && rm -rf /var/lib/apt/lists/* /usr/share/doc/* /usr/share/man/* /tmp/*
+
+FROM captcha-${CAPTCHA_RUNTIME} AS runtime-0
+
+FROM captcha-${CAPTCHA_RUNTIME} AS runtime-1
 COPY --from=mihomo-runtime /mihomo /usr/local/bin/mihomo
 
 FROM runtime-${PROXY_RUNTIME} AS runtime
