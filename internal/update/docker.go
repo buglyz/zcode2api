@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	dockerRepository = "ghcr.io/7sen1ot/zcode2api"
+	dockerRepository = "ghcr.io/buglyz/zcode2api"
 	dockerService    = "zcode2api"
 	dockerOverlay    = "compose.update.yaml"
 	dockerPinFile    = ".zcode2api-docker.env"
@@ -30,7 +30,7 @@ const (
 
 var (
 	dockerID             = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	dockerDigest         = regexp.MustCompile(`^ghcr\.io/7sen1ot/zcode2api@sha256:[0-9a-f]{64}$`)
+	dockerDigest         = regexp.MustCompile(`^ghcr\.io/buglyz/zcode2api@sha256:[0-9a-f]{64}$`)
 	errNoDockerContainer = errors.New("找不到 zcode2api Compose 容器")
 )
 

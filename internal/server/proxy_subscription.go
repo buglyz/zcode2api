@@ -23,13 +23,30 @@ import (
 )
 
 type managedProxyRuntime struct {
-	endpoints  []routing.ProxyEndpoint
-	expires    time.Time
-	references int
-	retired    bool
-	done       chan struct{}
-	stopOnce   sync.Once
-	stopFn     func()
+	fingerprint string
+	endpoints   []routing.ProxyEndpoint
+	expires     time.Time
+	references  int
+	retired     bool
+	done        chan struct{}
+	stopOnce    sync.Once
+	stopFn      func()
+}
+
+func subscriptionFingerprint(nodes []routing.SubscriptionNode) string {
+	summary := make([][2]string, len(nodes))
+	for i, node := range nodes {
+		summary[i] = [2]string{node.ID, node.Name}
+	}
+	return shared.JSONHash(summary)
+}
+
+func subscriptionRefreshInterval(options shared.M) time.Duration {
+	seconds := shared.Num(options["refresh_interval_sec"])
+	if seconds < 60 {
+		seconds = 3600
+	}
+	return time.Duration(seconds) * time.Second
 }
 
 func (runtime *managedProxyRuntime) stop() { runtime.stopOnce.Do(runtime.stopFn) }
@@ -70,10 +87,33 @@ func (a *App) acquireManagedProxy(ctx context.Context, generation uint64) (*mana
 	// Fetch and launch outside the selection lock. Settings can retire this
 	// generation while a refresh is in progress.
 	options := manager.options
+	previous := manager.current
 	ready := make(chan struct{})
 	manager.refreshing = ready
 	manager.mu.Unlock()
-	next, err := a.startManagedProxy(ctx, options)
+	nodes, err := a.subscriptionNodes(ctx, options)
+	var next *managedProxyRuntime
+	if err == nil {
+		fp := subscriptionFingerprint(nodes)
+		if previous != nil && previous.alive() && previous.fingerprint == fp {
+			manager.mu.Lock()
+			if manager.closing || generation != manager.generation {
+				close(ready)
+				manager.mu.Unlock()
+				return nil, routing.ProxyFailure("proxy_canceled", "代理配置已变更或服务已停止")
+			}
+			if manager.current == previous && previous.alive() {
+				previous.expires = time.Now().Add(subscriptionRefreshInterval(options))
+				previous.references++
+				manager.refreshing = nil
+				close(ready)
+				manager.mu.Unlock()
+				return previous, nil
+			}
+			manager.mu.Unlock()
+		}
+		next, err = a.startManagedProxyWithNodes(ctx, options, nodes, fp)
+	}
 	manager.mu.Lock()
 	close(ready)
 	if manager.closing || generation != manager.generation {
@@ -152,6 +192,7 @@ func (a *App) subscriptionNodes(ctx context.Context, options shared.M) ([]routin
 	if err != nil {
 		return nil, routing.ProxyFailure("proxy_subscription_invalid", "订阅地址无效")
 	}
+	request.Header.Set("User-Agent", "clash.meta")
 	response, err := client.Do(request)
 	if err != nil {
 		return nil, routing.ProxyFailure("proxy_subscription_unavailable", "拉取订阅失败，请检查服务器网络及订阅地址")
@@ -181,13 +222,17 @@ func (a *App) subscriptionNodes(ctx context.Context, options shared.M) ([]routin
 }
 
 func (a *App) startManagedProxy(ctx context.Context, options shared.M) (*managedProxyRuntime, error) {
-	binary, err := a.resolveMihomo(shared.Str(options["mihomo_path"]))
-	if err != nil {
-		return nil, routing.ProxyFailure("proxy_runtime_missing", "未找到 Mihomo；可在设置中点击安装，或填写已有可执行文件路径")
-	}
 	nodes, err := a.subscriptionNodes(ctx, options)
 	if err != nil {
 		return nil, err
+	}
+	return a.startManagedProxyWithNodes(ctx, options, nodes, subscriptionFingerprint(nodes))
+}
+
+func (a *App) startManagedProxyWithNodes(ctx context.Context, options shared.M, nodes []routing.SubscriptionNode, fingerprint string) (*managedProxyRuntime, error) {
+	binary, err := a.resolveMihomo(shared.Str(options["mihomo_path"]))
+	if err != nil {
+		return nil, routing.ProxyFailure("proxy_runtime_missing", "未找到 Mihomo；可在设置中点击安装，或填写已有可执行文件路径")
 	}
 	parent := filepath.Join(a.data, "runtime")
 	if err = os.MkdirAll(parent, 0700); err != nil {
@@ -246,7 +291,12 @@ func (a *App) startManagedProxy(ctx context.Context, options shared.M) (*managed
 		err = routing.ProxyFailure("proxy_runtime_error", "无法启动 Mihomo，请检查可执行文件及平台架构")
 		return nil, err
 	}
-	runtime := &managedProxyRuntime{endpoints: endpoints, expires: time.Now().Add(time.Duration(shared.Num(options["refresh_interval_sec"])) * time.Second), done: make(chan struct{})}
+	runtime := &managedProxyRuntime{
+		fingerprint: fingerprint,
+		endpoints:   endpoints,
+		expires:     time.Now().Add(subscriptionRefreshInterval(options)),
+		done:        make(chan struct{}),
+	}
 	go func() { command.Wait(); close(runtime.done) }()
 	runtime.stopFn = func() {
 		cancel()

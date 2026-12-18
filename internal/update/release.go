@@ -14,7 +14,7 @@ import (
 	"zcode2api/internal/shared"
 )
 
-const UpdateRepository = "7sen1ot/zcode2api"
+const UpdateRepository = "buglyz/zcode2api"
 
 var updateVersionPattern = regexp.MustCompile(`^v?([0-9]+)\.([0-9]+)\.([0-9]+)(?:[-+][0-9A-Za-z.-]+)?$`)
 

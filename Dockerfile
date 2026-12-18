@@ -1,4 +1,4 @@
-ARG PROXY_RUNTIME=0
+ARG PROXY_RUNTIME=1
 FROM golang:1.26-bookworm AS build
 ARG VERSION=dev
 WORKDIR /src
@@ -12,7 +12,7 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=${VERSION}"
 FROM docker.io/metacubex/mihomo:v1.19.33@sha256:9211361a3ed85305383288d38c05e85862d6d5a590c10007c37fc059cca82e9c AS mihomo-runtime
 
 FROM debian:bookworm-slim AS runtime-base
-ARG CAPTCHA_RUNTIME=0
+ARG CAPTCHA_RUNTIME=1
 ARG GRAMMAR_RUNTIME=0
 WORKDIR /app
 COPY grammar_python/requirements.txt ./grammar_python/
@@ -20,7 +20,9 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates tzdata \
     && case "$CAPTCHA_RUNTIME" in \
          0) ;; \
-         1) apt-get install -y --no-install-recommends nodejs ;; \
+         1) apt-get install -y --no-install-recommends nodejs npm chromium fonts-noto-cjk \
+           && npm --prefix /app install --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.58.2 \
+           && npm cache clean --force ;; \
          *) echo 'CAPTCHA_RUNTIME must be 0 or 1' >&2; exit 1 ;; \
        esac \
     && case "$GRAMMAR_RUNTIME" in \
